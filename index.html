@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="theme-color" content="#1e3799">
+    <title>FishMaster PRO: Жаркент</title>
+    
+    <link rel="manifest" href="manifest.json">
+    <link rel="icon" type="image/png" href="icon.png">
+    <link rel="apple-touch-icon" href="icon.png">
+
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
+
+    <style>
+        :root {
+            --bg-color: #ecf0f1; --text-color: #2c3e50; --card-bg: #ffffff;
+            --primary: #1e3799; --success: #2ecc71; --nav-bg: #ffffff; --border: #eeeeee;
+            --danger: #e74c3c;
+        }
+        [data-theme="dark"] {
+            --bg-color: #1a1a2e; --text-color: #e0e0e0; --card-bg: #16213e;
+            --primary: #0f3460; --success: #27ae60; --nav-bg: #16213e; --border: #2c3e50;
+        }
+
+        body { font-family: -apple-system, sans-serif; margin: 0; background: var(--bg-color); color: var(--text-color); padding-bottom: 70px; transition: 0.3s; }
+
+        .header { background: var(--primary); color: white; padding: 15px; display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; z-index: 1000; }
+        .theme-btn, .settings-btn { background: transparent; border: none; font-size: 22px; cursor: pointer; color: white; padding: 0 5px; }
+
+        .card { background: var(--card-bg); margin: 10px; padding: 15px; border-radius: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
+        .tab-content { display: none; animation: fadeIn 0.3s; }
+        .tab-content.active { display: block; }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+        .bottom-nav { position: fixed; bottom: 0; width: 100%; background: var(--nav-bg); display: flex; justify-content: space-between; padding: 8px 5px; border-top: 1px solid var(--border); z-index: 1000; box-sizing: border-box; }
+        .nav-btn { background: none; border: none; color: var(--text-color); font-size: 10px; display: flex; flex-direction: column; align-items: center; opacity: 0.5; cursor: pointer; flex: 1; padding: 0; }
+        .nav-btn.active { opacity: 1; color: var(--primary); font-weight: bold; }
+        .nav-icon { font-size: 20px; margin-bottom: 2px; }
+
+        input, select { width: 100%; padding: 12px; margin: 8px 0; background: var(--bg-color); color: var(--text-color); border: 1px solid var(--border); border-radius: 8px; box-sizing: border-box; font-size: 16px; }
+        .btn { width: 100%; padding: 14px; border: none; border-radius: 10px; font-weight: bold; cursor: pointer; margin: 5px 0; color: white; }
+        .btn-save { background: var(--primary); }
+        .btn-geo { background: var(--success); }
+        .btn-danger { background: var(--danger); }
+
+        #map { height: 60vh; width: 100%; border-radius: 12px; }
+        
+        #toast { visibility: hidden; min-width: 250px; background-color: #333; color: #fff; text-align: center; border-radius: 8px; padding: 16px; position: fixed; z-index: 2000; left: 50%; bottom: 80px; transform: translateX(-50%); font-size: 14px; box-shadow: 0 4px 10px rgba(0,0,0,0.3); }
+        #toast.show { visibility: visible; animation: fadein 0.5s, fadeout 0.5s 2.5s; }
+        @keyframes fadein { from { bottom: 50px; opacity: 0; } to { bottom: 80px; opacity: 1; } }
+        @keyframes fadeout { from { bottom: 80px; opacity: 1; } to { bottom: 50px; opacity: 0; } }
+
+        .doc-item { background: var(--bg-color); padding: 10px; border-radius: 8px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; }
+        .doc-img { max-width: 50px; border-radius: 5px; cursor: pointer; }
+        .calc-result { background: var(--success); color: white; padding: 15px; border-radius: 8px; text-align: center; margin-top: 10px; font-size: 18px; display: none; }
+        
+        .knot-item { background: var(--bg-color); margin-bottom: 10px; border-radius: 8px; border: 1px solid var(--border); overflow: hidden; }
+        .knot-header { padding: 12px; font-weight: bold; cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
+        .knot-content { display: none; padding: 15px; background: white; border-top: 1px solid var(--border); color: #333; font-size: 13px; line-height: 1.5; }
+        .knot-content img { max-width: 100%; border-radius: 8px; margin-bottom: 10px; }
+    </style>
+</head>
+<body>
+
+<div class="header">
+    <div style="display: flex; align-items: center; gap: 10px;">
+        <button class="settings-btn" onclick="switchTab('tab-settings', document.querySelector('.nav-btn'))">⚙️</button>
+        <b style="font-size: 18px;">PRO Рыболов</b>
+    </div>
+    <button class="theme-btn" onclick="toggleTheme()">🌙</button>
+</div>
+
+<div id="toast">Сообщение</div>
+
+<div id="tab-settings" class="tab-content">
+    <div class="card">
+        <h3>⚙️ Резервная копия базы</h3>
+        <p style="font-size: 12px; color: gray;">Скачай свои уловы, чтобы не потерять их при очистке кэша или смене телефона.</p>
+        <button class="btn btn-save" onclick="exportData()">💾 Скачать базу данных</button>
+        <hr style="border: 0; border-top: 1px solid var(--border); margin: 20px 0;">
+        <p style="font-size: 12px; color: gray;">Восстановить данные из файла:</p>
+        <input type="file" id="importFile" accept=".json" onchange="importData(event)">
+    </div>
+</div>
+
+<div id="tab-catch" class="tab-content active">
+    <div class="card">
+        <h3>📝 Добавить улов</h3>
+        <input type="text" id="fishType" placeholder="Вид рыбы (напр. Сазан)">
+        <input type="number" id="weight" step="0.1" placeholder="Вес (кг)">
+        <p style="font-size: 11px; margin: 0; color: gray;">Авто-погода (Open-Meteo) включена ⛅</p>
+        <button class="btn btn-save" id="saveCatchBtn" onclick="saveCatch()">💾 СОХРАНИТЬ УЛОВ</button>
+    </div>
+    <div class="card">
+        <h3>📜 Журнал уловов</h3>
+        <div id="historyList"></div>
+    </div>
+</div>
+
+<div id="tab-map" class="tab-content">
+    <div class="card" style="padding: 5px;">
+        <div id="map"></div>
+        <button class="btn btn-geo" onclick="getGeo()">📍 Найти меня</button>
+        <button class="btn btn-save" onclick="toggleHeatmap()">🔥 Вкл/Выкл Тепловую карту</button>
+    </div>
+</div>
+
+<div id="tab-gear" class="tab-content">
+    <div class="card">
+        <h3>🛒 Снаряжение</h3>
+        <div style="display: flex; gap: 10px;">
+            <input type="text" id="newGear" placeholder="Добавить вещь">
+            <button class="btn btn-save" style="width: 60px;" onclick="addGear()">➕</button>
+        </div>
+        <div id="gearList" style="margin-top: 15px;"></div>
+    </div>
+</div>
+
+<div id="tab-safe" class="tab-content">
+    <div class="card">
+        <h3>💼 Сейф документов</h3>
+        <input type="text" id="docName" placeholder="Название (напр. Путевка)">
+        <input type="file" id="docPhoto" accept="image/*" capture="environment">
+        <button class="btn btn-save" onclick="saveDoc()">🔐 Загрузить (Сжатие фото)</button>
+    </div>
+    <div class="card"><div id="docList"></div></div>
+</div>
+
+<div id="tab-calc" class="tab-content">
+    <div class="card">
+        <h3>💰 Себестоимость рыбы</h3>
+        <input type="number" id="costGas" placeholder="Бензин (тенге)">
+        <input type="number" id="costBait" placeholder="Прикормка/Наживка (тенге)">
+        <input type="number" id="costFood" placeholder="Еда (тенге)">
+        <button class="btn btn-save" onclick="calculateCost()">🧮 Рассчитать</button>
+        <div id="calcResult" class="calc-result"></div>
+    </div>
+</div>
+
+<div id="tab-knots" class="tab-content">
+    <div class="card">
+        <h3>🪢 Справочник узлов</h3>
+        <div class="knot-item">
+            <div class="knot-header" onclick="toggleKnot('knot1')">
+                <div>Улучшенный Клинч</div><span>🔽</span>
+            </div>
+            <div id="knot1" class="knot-content">
+                <img src="clinch.jpg" onerror="this.style.display='none'" alt="Клинч">
+                <b>1.</b> Продень леску в ушко.<br><b>2.</b> Сделай 5-6 оборотов.<br><b>3.</b> Продень конец в петлю возле ушка.<br><b>4.</b> Смочи и затяни.
+            </div>
+        </div>
+        <div class="knot-item">
+            <div class="knot-header" onclick="toggleKnot('knot2')">
+                <div>Паломар</div><span>🔽</span>
+            </div>
+            <div id="knot2" class="knot-content">
+                <img src="palomar.jpg" onerror="this.style.display='none'" alt="Паломар">
+                <b>1.</b> Сложи леску вдвое.<br><b>2.</b> Завяжи простой узел.<br><b>3.</b> Накинь петлю на крючок.<br><b>4.</b> Затяни.
+            </div>
+        </div>
+        <div class="knot-item">
+            <div class="knot-header" onclick="toggleKnot('knot3')">
+                <div>Олбрайт (Albright)</div><span>🔽</span>
+            </div>
+            <div id="knot3" class="knot-content">
+                <img src="albright.jpg" onerror="this.style.display='none'" alt="Олбрайт">
+                <b>1.</b> Сделай петлю из толстой лески.<br><b>2.</b> Сделай 10 оборотов тонкой леской.<br><b>3.</b> Верни конец в петлю.<br><b>4.</b> Затяни.
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="bottom-nav">
+    <button class="nav-btn active" onclick="switchTab('tab-catch', this)"><span class="nav-icon">🎣</span> Улов</button>
+    <button class="nav-btn" onclick="switchTab('tab-map', this)"><span class="nav-icon">🗺️</span> Карта</button>
+    <button class="nav-btn" onclick="switchTab('tab-gear', this)"><span class="nav-icon">🎒</span> Вещи</button>
+    <button class="nav-btn" onclick="switchTab('tab-safe', this)"><span class="nav-icon">💼</span> Доки</button>
+    <button class="nav-btn" onclick="switchTab('tab-calc', this)"><span class="nav-icon">💰</span> Бюджет</button>
+    <button class="nav-btn" onclick="switchTab('tab-knots', this)"><span class="nav-icon">🪢</span> Узлы</button>
+</div>
+
+<script>
+    function showToast(message) {
+        const toast = document.getElementById("toast");
+        toast.innerText = message;
+        toast.className = "show";
+        setTimeout(() => { toast.className = toast.className.replace("show", ""); }, 3000);
+    }
+
+    function compressImage(file, callback) {
+        const reader = new FileReader();
+        reader.readAsDataURL(file);
+        reader.onload = event => {
+            const img = new Image();
+            img.src = event.target.result;
+            img.onload = () => {
+                const canvas = document.createElement('canvas');
+                const MAX_WIDTH = 800;
+                const scaleSize = MAX_WIDTH / img.width;
+                canvas.width = MAX_WIDTH;
+                canvas.height = img.height * scaleSize;
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                callback(canvas.toDataURL('image/jpeg', 0.7)); 
+            }
+        }
+    }
+
+    function toggleTheme() {
+        const body = document.body;
+        const next = body.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        body.setAttribute('data-theme', next);
+        localStorage.setItem('theme', next);
+    }
+    if(localStorage.getItem('theme') === 'dark') toggleTheme();
+
+    function switchTab(tabId, btn) {
+        document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
+        document.getElementById(tabId).classList.add('active');
+        if(btn) {
+            document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+            if(!btn.classList.contains('settings-btn')) btn.classList.add('active');
+        }
+        if(tabId === 'tab-map' && map) setTimeout(() => map.invalidateSize(), 100);
+    }
+
+    function toggleKnot(knotId) {
+        const content = document.getElementById(knotId);
+        content.style.display = content.style.display === "block" ? "none" : "block";
+    }
+
+    let map, userMarker, heatLayer, markersLayer;
+    let currentCoords = [44.1625, 80.0014]; // Координаты Жаркента
+    let isHeatmapOn = false;
+
+    function initMap() {
+        const satellite = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}');
+        map = L.map('map', { center: currentCoords, zoom: 12, layers: [satellite] });
+        userMarker = L.marker(currentCoords).addTo(map);
+        markersLayer = L.layerGroup().addTo(map);
+        updateMapData();
+    }
+
+    function getGeo() {
+        showToast("Определяю местоположение...");
+        navigator.geolocation.getCurrentPosition(pos => {
+            currentCoords = [pos.coords.latitude, pos.coords.longitude];
+            map.setView(currentCoords, 15);
+            userMarker.setLatLng(currentCoords).bindPopup("Я здесь").openPopup();
+            showToast("Точка найдена!");
+        }, () => showToast("Ошибка: Включи GPS!"));
+    }
+
+    async function getWeather(lat, lng) {
+        try {
+            const response = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current_weather=true`);
+            const data = await response.json();
+            return `🌡️ ${data.current_weather.temperature}°C, 💨 ${data.current_weather.windspeed} км/ч`;
+        } catch(e) {
+            return "Погода недоступна";
+        }
+    }
+
+    async function saveCatch() {
+        const fish = document.getElementById('fishType').value;
+        const w = parseFloat(document.getElementById('weight').value);
+        if (!fish || !w) return showToast("Заполни вид рыбы и вес!");
+
+        const btn = document.getElementById('saveCatchBtn');
+        btn.innerText = "⏳ СОХРАНЕНИЕ...";
+        
+        const weather = await getWeather(currentCoords[0], currentCoords[1]);
+
+        const log = { 
+            fish, w, lat: currentCoords[0], lng: currentCoords[1], weather: weather,
+            date: new Date().toLocaleDateString() + " " + String(new Date().getHours()).padStart(2, '0') + ":" + String(new Date().getMinutes()).padStart(2, '0')
+        };
+
+        let data = JSON.parse(localStorage.getItem('fm_logs') || '[]');
+        data.unshift(log);
+        localStorage.setItem('fm_logs', JSON.stringify(data));
+
+        document.getElementById('fishType').value = "";
+        document.getElementById('weight').value = "";
+        btn.innerText = "💾 СОХРАНИТЬ УЛОВ";
+        
+        showToast("Улов успешно записан!");
+        renderHistory();
+        updateMapData();
+    }
+
+    function renderHistory() {
+        const data = JSON.parse(localStorage.getItem('fm_logs') || '[]');
+        document.getElementById('historyList').innerHTML = data.map(i => `
+            <div style="padding:10px 0; border-bottom:1px solid var(--border); line-height: 1.4;">
+                <b style="font-size:16px;">${i.fish}</b> — <span style="color:var(--success); font-weight:bold;">${i.w} кг</span>
+                <span style="float:right; font-size:11px; color:gray;">📍 ${i.date}</span><br>
+                <span style="font-size:12px; color:gray;">${i.weather || ''}</span>
+            </div>
+        `).join('');
+    }
+
+    function updateMapData() {
+        markersLayer.clearLayers();
+        if(heatLayer) map.removeLayer(heatLayer);
+        const data = JSON.parse(localStorage.getItem('fm_logs') || '[]');
+        const heatPoints = [];
+        data.forEach(item => {
+            if(item.lat && item.lng) {
+                L.marker([item.lat, item.lng]).bindPopup(`${item.fish}: ${item.w}кг`).addTo(markersLayer);
+                heatPoints.push([item.lat, item.lng, item.w]);
+            }
+        });
+        heatLayer = L.heatLayer(heatPoints, {radius: 30, blur: 20, maxZoom: 14});
+        if(isHeatmapOn) { map.removeLayer(markersLayer); heatLayer.addTo(map); }
+    }
+
+    function toggleHeatmap() {
+        isHeatmapOn = !isHeatmapOn;
+        if(isHeatmapOn) { map.removeLayer(markersLayer); heatLayer.addTo(map); } 
+        else { map.removeLayer(heatLayer); markersLayer.addTo(map); }
+    }
+
+    function saveDoc() {
+        const name = document.getElementById('docName').value;
+        const fileInput = document.getElementById('docPhoto');
+        if(!name || !fileInput.files[0]) return showToast("Введите название и выберите фото!");
+        
+        showToast("Сжимаем фото...");
+        compressImage(fileInput.files[0], (compressedBase64) => {
+            let docs = JSON.parse(localStorage.getItem('fm_docs') || '[]');
+            docs.push({ name, photo: compressedBase64 });
+            localStorage.setItem('fm_docs', JSON.stringify(docs));
+            document.getElementById('docName').value = "";
+            fileInput.value = "";
+            showToast("Документ сохранен в сейф!");
+            renderDocs();
+        });
+    }
+
+    function renderDocs() {
+        const docs = JSON.parse(localStorage.getItem('fm_docs') || '[]');
+        document.getElementById('docList').innerHTML = docs.map((d, index) => `
+            <div class="doc-item">
+                <img src="${d.photo}" class="doc-img" onclick="openDoc('${d.photo}')">
+                <b>${d.name}</b>
+                <button class="btn btn-danger" style="width: 40px; padding: 5px;" onclick="deleteDoc(${index})">🗑</button>
+            </div>
+        `).join('');
+    }
+
+    function deleteDoc(index) {
+        if(confirm("Удалить документ?")) {
+            let docs = JSON.parse(localStorage.getItem('fm_docs') || '[]');
+            docs.splice(index, 1);
+            localStorage.setItem('fm_docs', JSON.stringify(docs));
+            renderDocs();
+        }
+    }
+
+    function openDoc(src) {
+        const w = window.open("");
+        w.document.write(`<img src="${src}" style="width:100%; height:auto;">`);
+    }
+
+    function exportData() {
+        const data = {
+            logs: localStorage.getItem('fm_logs'),
+            docs: localStorage.getItem('fm_docs'),
+            gear: localStorage.getItem('fm_gear')
+        };
+        const blob = new Blob([JSON.stringify(data)], {type: 'application/json'});
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; 
+        a.download = `FishMaster_Backup_${new Date().toLocaleDateString()}.json`;
+        a.click();
+        showToast("Бэкап скачан!");
+    }
+
+    function importData(event) {
+        const file = event.target.files[0];
+        if(!file) return;
+        const reader = new FileReader();
+        reader.onload = (e) => {
+            try {
+                const data = JSON.parse(e.target.result);
+                if(data.logs) localStorage.setItem('fm_logs', data.logs);
+                if(data.docs) localStorage.setItem('fm_docs', data.docs);
+                if(data.gear) localStorage.setItem('fm_gear', data.gear);
+                showToast("Данные восстановлены!");
+                setTimeout(() => location.reload(), 1500);
+            } catch(err) {
+                showToast("Ошибка файла!");
+            }
+        };
+        reader.readAsText(file);
+    }
+
+    function calculateCost() {
+        const gas = parseFloat(document.getElementById('costGas').value) || 0;
+        const bait = parseFloat(document.getElementById('costBait').value) || 0;
+        const food = parseFloat(document.getElementById('costFood').value) || 0;
+        const total = gas + bait + food;
+        const data = JSON.parse(localStorage.getItem('fm_logs') || '[]');
+        let w = 0; data.forEach(i => w += parseFloat(i.w));
+        const res = document.getElementById('calcResult');
+        res.style.display = "block";
+        res.innerHTML = w === 0 ? `Траты: ${total} ₸. Улова нет.` : `Траты: ${total} ₸<br>Поймано: ${w.toFixed(1)} кг<br>Цена 1 кг: ${Math.round(total/w)} ₸`;
+    }
+
+    function renderGear() {
+        let gear = JSON.parse(localStorage.getItem('fm_gear') || '[{"t":"Удочка","c":false},{"t":"Садок","c":false}]');
+        document.getElementById('gearList').innerHTML = gear.map((g, i) => `
+            <div style="padding:10px 0; border-bottom:1px solid var(--border); ${g.c ? 'opacity:0.5; text-decoration:line-through;' : ''}">
+                <input type="checkbox" ${g.c ? 'checked' : ''} onchange="toggleGear(${i})" style="width:20px; height:20px; vertical-align:middle; margin-right:10px;">
+                <span>${g.t}</span>
+            </div>`).join('');
+    }
+    function toggleGear(i) { let g = JSON.parse(localStorage.getItem('fm_gear')); g[i].c = !g[i].c; localStorage.setItem('fm_gear', JSON.stringify(g)); renderGear(); }
+    function addGear() { let v = document.getElementById('newGear').value; if(!v) return; let g = JSON.parse(localStorage.getItem('fm_gear') || '[]'); g.push({t: v, c: false}); localStorage.setItem('fm_gear', JSON.stringify(g)); document.getElementById('newGear').value = ''; renderGear(); }
+
+    // ИНИЦИАЛИЗАЦИЯ
+    initMap(); renderHistory(); renderDocs(); renderGear();
+</script>
+
+</body>
+</html>
