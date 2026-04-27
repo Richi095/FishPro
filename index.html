@@ -18,7 +18,7 @@
         :root {
             --bg-color: #ecf0f1; --text-color: #2c3e50; --card-bg: #ffffff;
             --primary: #1e3799; --success: #2ecc71; --nav-bg: #ffffff; --border: #eeeeee;
-            --danger: #e74c3c;
+            --danger: #e74c3c; --wa: #25D366;
         }
         [data-theme="dark"] {
             --bg-color: #1a1a2e; --text-color: #e0e0e0; --card-bg: #16213e;
@@ -45,6 +45,7 @@
         .btn-save { background: var(--primary); }
         .btn-geo { background: var(--success); }
         .btn-danger { background: var(--danger); }
+        .btn-wa { background: var(--wa); color: white; font-size: 12px; padding: 8px; border-radius: 8px; margin-top: 5px; display: flex; align-items: center; justify-content: center; gap: 5px; }
 
         #map { height: 60vh; width: 100%; border-radius: 12px; }
         
@@ -61,6 +62,8 @@
         .knot-header { padding: 12px; font-weight: bold; cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
         .knot-content { display: none; padding: 15px; background: white; border-top: 1px solid var(--border); color: #333; font-size: 13px; line-height: 1.5; }
         .knot-content img { max-width: 100%; border-radius: 8px; margin-bottom: 10px; }
+        
+        .moon-widget { background: var(--primary); color: white; padding: 10px; border-radius: 8px; font-size: 13px; text-align: center; margin-bottom: 10px; }
     </style>
 </head>
 <body>
@@ -78,7 +81,7 @@
 <div id="tab-settings" class="tab-content">
     <div class="card">
         <h3>⚙️ Резервная копия базы</h3>
-        <p style="font-size: 12px; color: gray;">Скачай свои уловы, чтобы не потерять их при очистке кэша или смене телефона.</p>
+        <p style="font-size: 12px; color: gray;">Скачай свои уловы, чтобы не потерять их.</p>
         <button class="btn btn-save" onclick="exportData()">💾 Скачать базу данных</button>
         <hr style="border: 0; border-top: 1px solid var(--border); margin: 20px 0;">
         <p style="font-size: 12px; color: gray;">Восстановить данные из файла:</p>
@@ -88,10 +91,10 @@
 
 <div id="tab-catch" class="tab-content active">
     <div class="card">
+        <div id="moonWidget" class="moon-widget">Вычисляю фазу луны...</div>
         <h3>📝 Добавить улов</h3>
         <input type="text" id="fishType" placeholder="Вид рыбы (напр. Сазан)">
         <input type="number" id="weight" step="0.1" placeholder="Вес (кг)">
-        <p style="font-size: 11px; margin: 0; color: gray;">Авто-погода (Open-Meteo) включена ⛅</p>
         <button class="btn btn-save" id="saveCatchBtn" onclick="saveCatch()">💾 СОХРАНИТЬ УЛОВ</button>
     </div>
     <div class="card">
@@ -183,6 +186,13 @@
 </div>
 
 <script>
+    // --- РЕГИСТРАЦИЯ SERVICE WORKER (ДЛЯ ОФЛАЙНА) ---
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').then(reg => console.log('Офлайн режим активирован!', reg.scope));
+      });
+    }
+
     function showToast(message) {
         const toast = document.getElementById("toast");
         toast.innerText = message;
@@ -198,10 +208,8 @@
             img.src = event.target.result;
             img.onload = () => {
                 const canvas = document.createElement('canvas');
-                const MAX_WIDTH = 800;
-                const scaleSize = MAX_WIDTH / img.width;
-                canvas.width = MAX_WIDTH;
-                canvas.height = img.height * scaleSize;
+                const scaleSize = 800 / img.width;
+                canvas.width = 800; canvas.height = img.height * scaleSize;
                 const ctx = canvas.getContext('2d');
                 ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
                 callback(canvas.toDataURL('image/jpeg', 0.7)); 
@@ -232,36 +240,60 @@
         content.style.display = content.style.display === "block" ? "none" : "block";
     }
 
+    // --- ЛУННЫЙ КАЛЕНДАРЬ ---
+    function calcMoon() {
+        const d = new Date();
+        let r = d.getFullYear() % 100; r %= 19; if(r>9) r-=19;
+        r = ((r*11)%30) + d.getMonth()+1 + d.getDate();
+        if(d.getMonth()+1<3) r+=2;
+        let phase = r % 30; phase = phase < 0 ? phase + 30 : phase;
+        
+        let icon="🌕", text="Средний клев";
+        if(phase<2 || phase>28){icon="🌑"; text="Слабый клев (Новолуние)";}
+        else if(phase<7){icon="🌒"; text="Хороший клев (Растущая луна)";}
+        else if(phase<13){icon="🌓"; text="Отличный клев! 🐟🔥";}
+        else if(phase<17){icon="🌕"; text="Слабый клев (Полнолуние)";}
+        else if(phase<22){icon="🌖"; text="Хороший клев (Убывающая луна)";}
+        else {icon="🌗"; text="Отличный клев! 🐟🔥";}
+        
+        document.getElementById('moonWidget').innerHTML = `Лунная фаза: ${icon} <br> <b>Прогноз: ${text}</b>`;
+    }
+
+    // --- КАРТА (2ГИС + GOOGLE) ---
     let map, userMarker, heatLayer, markersLayer;
-    let currentCoords = [44.1625, 80.0014]; // Координаты Жаркента
+    let currentCoords = [44.1625, 80.0014];
     let isHeatmapOn = false;
 
     function initMap() {
-        const satellite = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}');
-        map = L.map('map', { center: currentCoords, zoom: 12, layers: [satellite] });
+        const map2gis = L.tileLayer('https://tile2.maps.2gis.com/tiles?x={x}&y={y}&z={z}&v=1', { maxZoom: 18 });
+        const googleHybrid = L.tileLayer('https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', { maxZoom: 20 });
+        
+        map = L.map('map', { center: currentCoords, zoom: 13, layers: [googleHybrid] });
+        
+        const baseMaps = { "🛰️ Google Спутник": googleHybrid, "🗺️ 2GIS Карта": map2gis };
+        L.control.layers(baseMaps).addTo(map);
+
         userMarker = L.marker(currentCoords).addTo(map);
         markersLayer = L.layerGroup().addTo(map);
         updateMapData();
     }
 
     function getGeo() {
-        showToast("Определяю местоположение...");
+        showToast("Ищем спутники...");
         navigator.geolocation.getCurrentPosition(pos => {
             currentCoords = [pos.coords.latitude, pos.coords.longitude];
-            map.setView(currentCoords, 15);
+            map.setView(currentCoords, 16);
             userMarker.setLatLng(currentCoords).bindPopup("Я здесь").openPopup();
             showToast("Точка найдена!");
-        }, () => showToast("Ошибка: Включи GPS!"));
+        }, () => showToast("Включи GPS!"));
     }
 
     async function getWeather(lat, lng) {
         try {
-            const response = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current_weather=true`);
-            const data = await response.json();
+            const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current_weather=true`);
+            const data = await res.json();
             return `🌡️ ${data.current_weather.temperature}°C, 💨 ${data.current_weather.windspeed} км/ч`;
-        } catch(e) {
-            return "Погода недоступна";
-        }
+        } catch(e) { return "Погода недоступна"; }
     }
 
     async function saveCatch() {
@@ -271,41 +303,42 @@
 
         const btn = document.getElementById('saveCatchBtn');
         btn.innerText = "⏳ СОХРАНЕНИЕ...";
-        
         const weather = await getWeather(currentCoords[0], currentCoords[1]);
-
         const log = { 
             fish, w, lat: currentCoords[0], lng: currentCoords[1], weather: weather,
             date: new Date().toLocaleDateString() + " " + String(new Date().getHours()).padStart(2, '0') + ":" + String(new Date().getMinutes()).padStart(2, '0')
         };
 
         let data = JSON.parse(localStorage.getItem('fm_logs') || '[]');
-        data.unshift(log);
-        localStorage.setItem('fm_logs', JSON.stringify(data));
+        data.unshift(log); localStorage.setItem('fm_logs', JSON.stringify(data));
 
-        document.getElementById('fishType').value = "";
-        document.getElementById('weight').value = "";
+        document.getElementById('fishType').value = ""; document.getElementById('weight').value = "";
         btn.innerText = "💾 СОХРАНИТЬ УЛОВ";
-        
-        showToast("Улов успешно записан!");
-        renderHistory();
-        updateMapData();
+        showToast("Трофей записан!"); renderHistory(); updateMapData();
+    }
+
+    // --- WHATSAPP ПОДЕЛИТЬСЯ ---
+    function shareWA(fish, w, lat, lng) {
+        const txt = `🎣 Мой улов на Или!\nПоймал: ${fish} (${w} кг)\nСмотри точку на карте: https://maps.google.com/?q=${lat},${lng}`;
+        window.open(`https://wa.me/?text=${encodeURIComponent(txt)}`, '_blank');
     }
 
     function renderHistory() {
         const data = JSON.parse(localStorage.getItem('fm_logs') || '[]');
         document.getElementById('historyList').innerHTML = data.map(i => `
-            <div style="padding:10px 0; border-bottom:1px solid var(--border); line-height: 1.4;">
+            <div style="padding:15px 0; border-bottom:1px solid var(--border); line-height: 1.5;">
                 <b style="font-size:16px;">${i.fish}</b> — <span style="color:var(--success); font-weight:bold;">${i.w} кг</span>
                 <span style="float:right; font-size:11px; color:gray;">📍 ${i.date}</span><br>
                 <span style="font-size:12px; color:gray;">${i.weather || ''}</span>
+                <button class="btn-wa" onclick="shareWA('${i.fish}', ${i.w}, ${i.lat}, ${i.lng})">
+                    💬 Отправить в WhatsApp
+                </button>
             </div>
         `).join('');
     }
 
     function updateMapData() {
-        markersLayer.clearLayers();
-        if(heatLayer) map.removeLayer(heatLayer);
+        markersLayer.clearLayers(); if(heatLayer) map.removeLayer(heatLayer);
         const data = JSON.parse(localStorage.getItem('fm_logs') || '[]');
         const heatPoints = [];
         data.forEach(item => {
@@ -325,106 +358,53 @@
     }
 
     function saveDoc() {
-        const name = document.getElementById('docName').value;
-        const fileInput = document.getElementById('docPhoto');
-        if(!name || !fileInput.files[0]) return showToast("Введите название и выберите фото!");
-        
+        const name = document.getElementById('docName').value; const fileInput = document.getElementById('docPhoto');
+        if(!name || !fileInput.files[0]) return showToast("Введите название и фото!");
         showToast("Сжимаем фото...");
         compressImage(fileInput.files[0], (compressedBase64) => {
             let docs = JSON.parse(localStorage.getItem('fm_docs') || '[]');
             docs.push({ name, photo: compressedBase64 });
             localStorage.setItem('fm_docs', JSON.stringify(docs));
-            document.getElementById('docName').value = "";
-            fileInput.value = "";
-            showToast("Документ сохранен в сейф!");
-            renderDocs();
+            document.getElementById('docName').value = ""; fileInput.value = "";
+            showToast("Сохранено!"); renderDocs();
         });
     }
 
     function renderDocs() {
         const docs = JSON.parse(localStorage.getItem('fm_docs') || '[]');
         document.getElementById('docList').innerHTML = docs.map((d, index) => `
-            <div class="doc-item">
-                <img src="${d.photo}" class="doc-img" onclick="openDoc('${d.photo}')">
-                <b>${d.name}</b>
-                <button class="btn btn-danger" style="width: 40px; padding: 5px;" onclick="deleteDoc(${index})">🗑</button>
-            </div>
+            <div class="doc-item"><img src="${d.photo}" class="doc-img" onclick="openDoc('${d.photo}')"><b>${d.name}</b><button class="btn btn-danger" style="width: 40px; padding: 5px;" onclick="deleteDoc(${index})">🗑</button></div>
         `).join('');
     }
-
-    function deleteDoc(index) {
-        if(confirm("Удалить документ?")) {
-            let docs = JSON.parse(localStorage.getItem('fm_docs') || '[]');
-            docs.splice(index, 1);
-            localStorage.setItem('fm_docs', JSON.stringify(docs));
-            renderDocs();
-        }
-    }
-
-    function openDoc(src) {
-        const w = window.open("");
-        w.document.write(`<img src="${src}" style="width:100%; height:auto;">`);
-    }
+    function deleteDoc(index) { if(confirm("Удалить?")) { let docs = JSON.parse(localStorage.getItem('fm_docs') || '[]'); docs.splice(index, 1); localStorage.setItem('fm_docs', JSON.stringify(docs)); renderDocs(); } }
+    function openDoc(src) { const w = window.open(""); w.document.write(`<img src="${src}" style="width:100%; height:auto;">`); }
 
     function exportData() {
-        const data = {
-            logs: localStorage.getItem('fm_logs'),
-            docs: localStorage.getItem('fm_docs'),
-            gear: localStorage.getItem('fm_gear')
-        };
-        const blob = new Blob([JSON.stringify(data)], {type: 'application/json'});
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url; 
-        a.download = `FishMaster_Backup_${new Date().toLocaleDateString()}.json`;
-        a.click();
-        showToast("Бэкап скачан!");
+        const data = { logs: localStorage.getItem('fm_logs'), docs: localStorage.getItem('fm_docs'), gear: localStorage.getItem('fm_gear') };
+        const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], {type: 'application/json'})); 
+        a.download = `FishMaster_Backup_${new Date().toLocaleDateString()}.json`; a.click(); showToast("Бэкап скачан!");
     }
-
-    function importData(event) {
-        const file = event.target.files[0];
-        if(!file) return;
-        const reader = new FileReader();
-        reader.onload = (e) => {
-            try {
-                const data = JSON.parse(e.target.result);
-                if(data.logs) localStorage.setItem('fm_logs', data.logs);
-                if(data.docs) localStorage.setItem('fm_docs', data.docs);
-                if(data.gear) localStorage.setItem('fm_gear', data.gear);
-                showToast("Данные восстановлены!");
-                setTimeout(() => location.reload(), 1500);
-            } catch(err) {
-                showToast("Ошибка файла!");
-            }
-        };
-        reader.readAsText(file);
+    function importData(e) {
+        const reader = new FileReader(); reader.onload = (e) => {
+            try { const data = JSON.parse(e.target.result); if(data.logs) localStorage.setItem('fm_logs', data.logs); if(data.docs) localStorage.setItem('fm_docs', data.docs); if(data.gear) localStorage.setItem('fm_gear', data.gear); showToast("Восстановлено!"); setTimeout(() => location.reload(), 1500); } catch(err) { showToast("Ошибка!"); }
+        }; reader.readAsText(e.target.files[0]);
     }
 
     function calculateCost() {
-        const gas = parseFloat(document.getElementById('costGas').value) || 0;
-        const bait = parseFloat(document.getElementById('costBait').value) || 0;
-        const food = parseFloat(document.getElementById('costFood').value) || 0;
-        const total = gas + bait + food;
-        const data = JSON.parse(localStorage.getItem('fm_logs') || '[]');
-        let w = 0; data.forEach(i => w += parseFloat(i.w));
-        const res = document.getElementById('calcResult');
-        res.style.display = "block";
+        const total = (parseFloat(document.getElementById('costGas').value)||0) + (parseFloat(document.getElementById('costBait').value)||0) + (parseFloat(document.getElementById('costFood').value)||0);
+        const data = JSON.parse(localStorage.getItem('fm_logs') || '[]'); let w = 0; data.forEach(i => w += parseFloat(i.w));
+        const res = document.getElementById('calcResult'); res.style.display = "block";
         res.innerHTML = w === 0 ? `Траты: ${total} ₸. Улова нет.` : `Траты: ${total} ₸<br>Поймано: ${w.toFixed(1)} кг<br>Цена 1 кг: ${Math.round(total/w)} ₸`;
     }
 
     function renderGear() {
         let gear = JSON.parse(localStorage.getItem('fm_gear') || '[{"t":"Удочка","c":false},{"t":"Садок","c":false}]');
-        document.getElementById('gearList').innerHTML = gear.map((g, i) => `
-            <div style="padding:10px 0; border-bottom:1px solid var(--border); ${g.c ? 'opacity:0.5; text-decoration:line-through;' : ''}">
-                <input type="checkbox" ${g.c ? 'checked' : ''} onchange="toggleGear(${i})" style="width:20px; height:20px; vertical-align:middle; margin-right:10px;">
-                <span>${g.t}</span>
-            </div>`).join('');
+        document.getElementById('gearList').innerHTML = gear.map((g, i) => `<div style="padding:10px 0; border-bottom:1px solid var(--border); ${g.c ? 'opacity:0.5; text-decoration:line-through;' : ''}"><input type="checkbox" ${g.c ? 'checked' : ''} onchange="toggleGear(${i})" style="width:20px; height:20px; vertical-align:middle; margin-right:10px;"><span>${g.t}</span></div>`).join('');
     }
     function toggleGear(i) { let g = JSON.parse(localStorage.getItem('fm_gear')); g[i].c = !g[i].c; localStorage.setItem('fm_gear', JSON.stringify(g)); renderGear(); }
     function addGear() { let v = document.getElementById('newGear').value; if(!v) return; let g = JSON.parse(localStorage.getItem('fm_gear') || '[]'); g.push({t: v, c: false}); localStorage.setItem('fm_gear', JSON.stringify(g)); document.getElementById('newGear').value = ''; renderGear(); }
 
-    // ИНИЦИАЛИЗАЦИЯ
-    initMap(); renderHistory(); renderDocs(); renderGear();
+    calcMoon(); initMap(); renderHistory(); renderDocs(); renderGear();
 </script>
 
 </body>
